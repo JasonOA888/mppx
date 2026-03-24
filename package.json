@@ -12,7 +12,8 @@
     "dev": "zile dev",
     "dev:example": "node scripts/dev:example.ts",
     "mppx": "node --import tsx src/bin.ts",
-    "test": "vitest"
+    "test": "vitest",
+    "test:session": "vitest run src/tempo --coverage"
   },
   "browserslist": [
     "defaults",

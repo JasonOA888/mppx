@@ -26,6 +26,13 @@ export default defineConfig({
   test: {
     coverage: {
       exclude: ['test/**'],
+      include: ['src/tempo/**'],
+      thresholds: {
+        branches: 90,
+        lines: 90,
+        functions: 90,
+        statements: 90,
+      },
     },
     globalSetup: ['./test/setup.global.ts'],
     projects: [

@@ -100,6 +100,20 @@ export function sse(options: sse.Options & { store: ChannelStore.ChannelStore })
       const ctx = contextMap.get(challengeId)
       if (ctx) {
         contextMap.delete(challengeId)
+
+        if (
+          baseResponse.status === 204 ||
+          baseResponse.status === 205 ||
+          baseResponse.status === 304
+        ) {
+          void ChannelStore.deductFromChannel(store, ctx.channelId, ctx.tickCost).catch(() => {})
+          return new Response(null, {
+            status: baseResponse.status,
+            statusText: baseResponse.statusText,
+            headers: baseResponse.headers,
+          })
+        }
+
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
             // deduction completes before consumer reads

@@ -105,6 +105,17 @@ export async function settleOnChain(
   assertUint128(voucher.cumulativeAmount)
   const args = [voucher.channelId, voucher.cumulativeAmount, voucher.signature] as const
   if (feePayer) {
+    const sender = client.account
+    if (sender && TempoAddress.isEqual(feePayer.address, sender.address)) {
+      return writeContract(client, {
+        account: sender,
+        chain: client.chain,
+        address: escrowContract,
+        abi: escrowAbi,
+        functionName: 'settle',
+        args,
+      })
+    }
     const data = encodeFunctionData({ abi: escrowAbi, functionName: 'settle', args })
     return sendFeePayerTx(client, feePayer, escrowContract, data, 'settle')
   }
@@ -136,6 +147,16 @@ export async function closeOnChain(
     )
   const args = [voucher.channelId, voucher.cumulativeAmount, voucher.signature] as const
   if (feePayer) {
+    if (TempoAddress.isEqual(feePayer.address, resolved.address)) {
+      return writeContract(client, {
+        account: resolved,
+        chain: client.chain,
+        address: escrowContract,
+        abi: escrowAbi,
+        functionName: 'close',
+        args,
+      })
+    }
     const data = encodeFunctionData({ abi: escrowAbi, functionName: 'close', args })
     return sendFeePayerTx(client, feePayer, escrowContract, data, 'close')
   }
@@ -163,6 +184,12 @@ async function sendFeePayerTx(
   data: Hex,
   label: string,
 ): Promise<Hex> {
+  const sender = client.account
+  if (!sender)
+    throw new Error(
+      `Cannot ${label} channel with fee payer: no sender account available on client.`,
+    )
+
   // Resolve the fee token for this chain so the tx pays gas in the correct
   // token.  `feePayer: true` tells the prepare hook to use expiring nonces but
   // does NOT set feeToken automatically, so we must provide it explicitly.
@@ -172,16 +199,29 @@ async function sendFeePayerTx(
     : undefined
 
   const prepared = await prepareTransactionRequest(client, {
-    account: feePayer,
+    account: sender,
     calls: [{ to, data }],
     feePayer: true,
     ...(feeToken ? { feeToken } : {}),
   } as never)
 
-  const serialized = (await signTransaction(client, {
+  // First sign as sender, then co-sign as fee payer.
+  const senderSigned = (await signTransaction(client, {
     ...prepared,
+    account: sender,
+    feePayer: true,
+    ...(feeToken ? { feeToken } : {}),
+  } as never)) as Hex
+
+  const senderTransaction = Transaction.deserialize(
+    senderSigned as Transaction.TransactionSerializedTempo,
+  )
+
+  const serialized = (await signTransaction(client, {
+    ...senderTransaction,
     account: feePayer,
     feePayer,
+    ...(feeToken ? { feeToken } : {}),
   } as never)) as Hex
 
   const receipt = await sendRawTransactionSync(client, {

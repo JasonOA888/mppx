@@ -2,6 +2,7 @@ import { type Address, encodeFunctionData, erc20Abi, type Hex } from 'viem'
 import { waitForTransactionReceipt } from 'viem/actions'
 import { Addresses, Transaction } from 'viem/tempo'
 import { beforeAll, describe, expect, test } from 'vitest'
+import { nodeEnv } from '~test/config.js'
 import {
   closeChannelOnChain,
   deployEscrow,
@@ -23,6 +24,7 @@ import {
 import { signVoucher } from './Voucher.js'
 
 const UINT128_MAX = 2n ** 128n - 1n
+const isLocalnet = nodeEnv === 'localnet'
 
 describe('assertUint128 (via settleOnChain / closeOnChain)', () => {
   const mockClient = { chain: { id: 42431 } } as any
@@ -70,7 +72,7 @@ describe('assertUint128 (via settleOnChain / closeOnChain)', () => {
   })
 })
 
-describe('on-chain', () => {
+describe.runIf(isLocalnet)('on-chain', () => {
   const payer = accounts[2]
   const recipient = accounts[0].address
   const currency = asset
@@ -841,6 +843,84 @@ describe('on-chain', () => {
       await waitForTransactionReceipt(client, { hash: txHash })
       const channel = await getOnChainChannel(client, escrowContract, channelId)
       expect(channel.finalized).toBe(true)
+    })
+  })
+
+  describe('differential', () => {
+    test('off-chain mirror matches on-chain state after open -> topUp -> settle -> close', async () => {
+      const salt = nextSalt()
+      const deposit = 5_000_000n
+      const topUpAmount = 2_000_000n
+      const settleAmount = 4_000_000n
+      const closeAmount = 6_000_000n
+
+      const { channelId } = await openChannel({
+        escrow: escrowContract,
+        payer,
+        payee: recipient,
+        token: currency,
+        deposit,
+        salt,
+      })
+
+      const offChain = {
+        deposit,
+        settled: 0n,
+        finalized: false,
+      }
+
+      const assertDifferential = async () => {
+        const onChain = await getOnChainChannel(client, escrowContract, channelId)
+        expect(onChain.deposit).toBe(offChain.deposit)
+        expect(onChain.settled).toBe(offChain.settled)
+        expect(onChain.finalized).toBe(offChain.finalized)
+      }
+
+      await assertDifferential()
+
+      await topUpChannel({
+        escrow: escrowContract,
+        payer,
+        channelId,
+        token: currency,
+        amount: topUpAmount,
+      })
+      offChain.deposit += topUpAmount
+      await assertDifferential()
+
+      const settleSignature = await signVoucher(
+        client,
+        payer,
+        { channelId, cumulativeAmount: settleAmount },
+        escrowContract,
+        chain.id,
+      )
+      const settleTxHash = await settleOnChain(client, escrowContract, {
+        channelId,
+        cumulativeAmount: settleAmount,
+        signature: settleSignature,
+      })
+      await waitForTransactionReceipt(client, { hash: settleTxHash })
+      offChain.settled = settleAmount
+      await assertDifferential()
+
+      const closeSignature = await signVoucher(
+        client,
+        payer,
+        { channelId, cumulativeAmount: closeAmount },
+        escrowContract,
+        chain.id,
+      )
+      const closeTxHash = await closeOnChain(client, escrowContract, {
+        channelId,
+        cumulativeAmount: closeAmount,
+        signature: closeSignature,
+      })
+      await waitForTransactionReceipt(client, { hash: closeTxHash })
+      offChain.deposit = 0n
+      offChain.settled = 0n
+      offChain.finalized = true
+      await assertDifferential()
     })
   })
 }) // end describe('on-chain')

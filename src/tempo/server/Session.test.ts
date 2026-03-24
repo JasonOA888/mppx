@@ -5,6 +5,7 @@ import { type Address, createClient, type Hex } from 'viem'
 import { waitForTransactionReceipt } from 'viem/actions'
 import { Addresses } from 'viem/tempo'
 import { beforeAll, beforeEach, describe, expect, test } from 'vitest'
+import { nodeEnv } from '~test/config.js'
 import {
   deployEscrow,
   requestCloseChannel,
@@ -35,6 +36,7 @@ import { charge, session, settle } from './Session.js'
 const payer = accounts[2]
 const recipient = accounts[0].address
 const currency = asset
+const isLocalnet = nodeEnv === 'localnet'
 
 let escrowContract: Address
 let saltCounter = 0
@@ -45,7 +47,7 @@ beforeAll(async () => {
   await fundAccount({ address: payer.address, token: currency })
 })
 
-describe('session', () => {
+describe.runIf(isLocalnet)('session', () => {
   let rawStore: Store.Store
   let store: ChannelStore.ChannelStore
 

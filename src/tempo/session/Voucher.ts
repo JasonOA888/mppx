@@ -1,7 +1,13 @@
 import { type Address, Signature } from 'ox'
 import { SignatureEnvelope } from 'ox/tempo'
 import type { Account, Client, Hex } from 'viem'
-import { recoverTypedDataAddress } from 'viem'
+import {
+  compactSignatureToSignature,
+  parseCompactSignature,
+  parseSignature,
+  recoverTypedDataAddress,
+  serializeSignature,
+} from 'viem'
 import { signTypedData } from 'viem/actions'
 
 import * as TempoAddress from '../internal/address.js'
@@ -34,6 +40,9 @@ const voucherTypes = {
     { name: 'cumulativeAmount', type: 'uint128' },
   ],
 } as const
+
+const secp256k1N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141')
+const secp256k1HalfN = secp256k1N / 2n
 
 /**
  * Sign a voucher with an account.
@@ -91,23 +100,26 @@ export async function verifyVoucher(
       cumulativeAmount: voucher.cumulativeAmount,
     }
 
-    const envelope = SignatureEnvelope.from(voucher.signature)
+    // Accept canonical (65-byte) and compact (EIP-2098, 64-byte) secp256k1
+    // signatures. Non-secp256k1 envelope formats fail to parse here.
+    const parsed = (() => {
+      try {
+        return parseSignature(voucher.signature)
+      } catch {
+        return compactSignatureToSignature(parseCompactSignature(voucher.signature))
+      }
+    })()
+    const canonical = serializeSignature(parsed)
 
-    // Reject keychain signatures — the escrow contract verifies raw ECDSA
-    // signatures against authorizedSigner, not keychain-wrapped ones.
-    if (envelope.type === 'keychain') return false
-
-    // Reject non-secp256k1 signatures (p256, webAuthn) — the escrow contract
-    // only supports ecrecover-based verification.
-    // TODO: remove this once TIP-1020 is implemented
-    if (envelope.type !== 'secp256k1') return false
+    // Reject high-s signatures to avoid ECDSA malleability variants.
+    if (BigInt(parsed.s) > secp256k1HalfN) return false
 
     const signer = await recoverTypedDataAddress({
       domain,
       types: voucherTypes,
       primaryType: 'Voucher',
       message,
-      signature: voucher.signature,
+      signature: canonical,
     })
     return TempoAddress.isEqual(signer, expectedSigner)
   } catch {
